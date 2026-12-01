@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="ソロQ">
 <meta name="theme-color" content="#0d1016">
 <!-- /pwa -->
-<meta name="description" content="ソロキューのおとも。戦績を10秒で記録、ひとことメモ、週のふり返り、1試合1テーマ、今日のセッション、2人の幸のラジオ、オリジナルのチルBGM。">
+<meta name="description" content="ソロキューのおとも。戦績を10秒で記録、アセンダントまでのRRと今日のルール、デスの原因と直すこと1つ、ひとことメモ、週のふり返り、1試合1テーマ、今日のセッション、2人の幸のラジオ、オリジナルのチルBGM。">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -225,6 +225,18 @@ nav.tabs button.on { color: var(--accent); font-weight: 800; }
 .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 16px; border-radius: 999px; font-size: 14px; z-index: 30; max-width: calc(100% - 32px); }
 a { color: var(--accent); }
 .credit { font-size: 12px; color: var(--muted); text-align: center; margin: 24px 0 8px; }
+.climbbig { font-size: 40px; font-weight: 800; line-height: 1.1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.climbbig small { font-size: 15px; color: var(--muted); margin-left: 4px; }
+.pacebox { margin-top: 10px; font-size: 13px; padding: 8px 10px; border-radius: 10px; background: var(--bg-2); border-left: 4px solid var(--mid); }
+.pacebox.ok { border-left-color: var(--win); }
+.tally { display: flex; gap: 14px; font-size: 30px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.tally .w { color: var(--win); } .tally .l { color: var(--loss); }
+.tally small { font-size: 12px; color: var(--muted); margin-left: 2px; }
+.ruleleft { font-weight: 800; }
+.ruledone { background: var(--accent); color: var(--accent-ink); border-radius: 12px; padding: 10px 12px; font-weight: 800; line-height: 1.6; flex: 1 1 220px; }
+.fixline { border-left: 4px solid var(--accent); padding: 2px 0 2px 10px; margin: 4px 0; font-size: 17px; font-weight: 800; }
+.linkbtn { border: 0; background: none; padding: 0; font-size: inherit; }
+.chip.moodc { min-width: 44px; }
 </style>
 </head>
 <body>

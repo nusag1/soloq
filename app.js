@@ -15,12 +15,20 @@ const RES1 = { win: '勝', loss: '負', draw: '分' };
 const MARK = { o: '○', m: '△', x: '×' };
 const MARKW = { o: 'できた', m: 'まあまあ', x: 'まだ' };
 const QUICK = { win: [15, 18, 20, 22, 25], loss: [-10, -13, -15, -18, -20], draw: [-2, 0, 2] };
+// アセンダントへの道（2026-12-01 アセンダント手帳から合流）
+const TIERS = ['アイアン', 'ブロンズ', 'シルバー', 'ゴールド', 'プラチナ', 'ダイヤ', 'アセンダント', 'イモータル'];
+const RANKS = TIERS.flatMap(t => [1, 2, 3].map(n => t + n)).concat(['レディアント']);
+const ASC = RANKS.indexOf('アセンダント1') * 100;
+const DEATH_TAGS = ['飛び出しすぎ', 'カバーなし', 'エイム負け', 'ユーティリティ不足', '位置バレ', '味方と噛み合わない', 'リロード・持ち替え', 'ラウンド終盤の判断'];
+const SCENE_URL = 'https://claude.ai/artifact/2YPaKaY7z9MCJ3RZDRfgdh';
 
 const DEF = () => ({
   v: 1, matches: [], sessions: [], customThemes: [], theme: null, activeSession: null, rot: {},
+  deathTags: DEATH_TAGS.slice(), dayMode: {},
   lastRR: { win: 20, loss: -15, draw: 0 }, undo: null, lastReact: null, lastReview: null,
   settings: { riotName: '', riotTag: '', voice: true, volume: 0.9, look: 'system', dayStart: 5, cap: 5, radioAuto: true,
-    bgmTrack: 'yoru', bgmVol: 0.5, bgmMode: 'all' },
+    bgmTrack: 'yoru', bgmVol: 0.5, bgmMode: 'all',
+    rankBase: 'ダイヤ1', rankRR: 15, rankAt: Date.parse('2026-12-01T00:00:00+09:00'), goalDate: '2026-12-25', pro: 'Meiy' },
 });
 
 // ===== 保存 =====
@@ -76,6 +84,57 @@ function streak(list) {
 function themeStat(name) {
   const ms = S.matches.filter(m => m.theme === name && m.mark);
   return { n: ms.length, o: ms.filter(m => m.mark === 'o').length, m: ms.filter(m => m.mark === 'm').length, x: ms.filter(m => m.mark === 'x').length };
+}
+
+// ===== アセンダントへの道 =====
+function rankPoints() {
+  const st = S.settings; let p = RANKS.indexOf(st.rankBase) * 100 + (+st.rankRR || 0);
+  for (const m of S.matches) if (m.ts > st.rankAt) p += m.rr || 0;
+  return p;
+}
+const rankOf = p => { p = Math.max(0, p); const i = Math.min(RANKS.length - 1, Math.floor(p / 100)); return { name: RANKS[i], rr: i === RANKS.length - 1 ? p - i * 100 : p % 100 }; };
+const keyMs = k => { const [y, m, d] = k.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+const daysBetween = (a, b) => Math.round((keyMs(b) - keyMs(a)) / 864e5);
+function pace() {
+  const st = S.settings, t = dayKey(Date.now()), p = rankPoints(), remain = ASC - p;
+  const daysLeft = Math.max(1, daysBetween(t, st.goalDate) + 1);
+  const from = addDays(t, -6);
+  const got = sum(S.matches.filter(m => m.ts > st.rankAt && dayKey(m.ts) >= from), m => m.rr);
+  const span = Math.max(1, Math.min(7, daysBetween(dayKey(st.rankAt), t) + 1));
+  const perDay = got / span, need = remain / daysLeft;
+  return { p, remain, daysLeft, perDay, need, ok: remain <= 0 || perDay >= need, reached: remain <= 0, past: daysBetween(t, st.goalDate) < 0 };
+}
+function dayModeOf(k) { return S.dayMode[k] || ('日土'.includes(dow(k)) ? 'free' : 'weekday'); }
+// 平日：3勝か2敗で終わり／休日・予定なしの日：2敗で終わり
+function dayRule(k) {
+  const ms = S.matches.filter(m => dayKey(m.ts) === k);
+  const w = ms.filter(m => m.result === 'win').length, l = ms.filter(m => m.result === 'loss').length, mode = dayModeOf(k);
+  return { w, l, mode, n: ms.length, end: l >= 2 || (mode === 'weekday' && w >= 3), winLeft: 3 - w, lossLeft: 2 - l };
+}
+function latestFix() { return S.matches.filter(m => m.result !== 'win' && m.fix).sort(byTs).pop() || null; }
+function climbHTML() {
+  const pc = pace(), r = rankOf(pc.p), k = dayKey(Date.now()), ru = dayRule(k), fx = latestFix(), st = S.settings;
+  let pTxt;
+  if (pc.reached) pTxt = '<b>アセンダント到達！</b> おめでとうございます';
+  else if (pc.past) pTxt = `目標日（${dayLabel(st.goalDate)}）を過ぎました。設定で新しい目標日を決められます`;
+  else pTxt = `${dayLabel(st.goalDate)}まであと<b>${pc.daysLeft}日</b>。必要なのは1日 <b class="num">+${Math.ceil(pc.need)}</b>RR、ここ7日は1日 <b class="num">${pc.perDay >= 0 ? '+' : '−'}${Math.abs(pc.perDay).toFixed(1)}</b>RR → ${pc.ok ? '<b>間に合うペース</b>' : `1日 <b>あと+${Math.ceil(pc.need - pc.perDay)}RR</b> ほしい`}`;
+  let left;
+  if (ru.end) left = `<div class="ruledone">今日のランクはここまで。<br>振り返り10分 → 別ゲーかデスマへ。おつかれさまでした</div>`;
+  else if (ru.mode === 'weekday') left = `<div class="ruleleft">あと <b class="num">${ru.winLeft}</b>勝 か <b class="num">${ru.lossLeft}</b>敗 で終了</div>`;
+  else left = `<div class="ruleleft">あと <b class="num">${ru.lossLeft}</b>敗 で終了 <span class="tiny muted">（勝ちの上限なし）</span></div>`;
+  return `<div class="card climb">
+      <div class="row wrapr" style="align-items:flex-end"><div class="grow"><div class="tiny muted">アセンダントまで</div>
+        <div class="climbbig">${pc.reached ? '到達' : Math.max(0, pc.remain)}<small>${pc.reached ? '' : 'RR'}</small></div>
+        <div class="small muted">いま <b style="color:var(--ink)">${esc(r.name)}</b> ${r.rr}RR${st.pro ? `・目標の選手 ${esc(st.pro)}` : ''}</div></div>
+        <a class="btn sm ghost" href="${SCENE_URL}" target="_blank" rel="noopener noreferrer">📷 場面ノート ↗</a></div>
+      <div class="pacebox ${pc.ok ? 'ok' : 'ng'}">${pTxt}</div>
+    </div>
+    <div class="card">
+      <div class="row wrapr"><b class="grow">今日のルール</b><div class="seg">${[['weekday', '平日'], ['free', '休日・予定なし']].map(([m, t]) => `<button class="${ru.mode === m ? 'on' : ''}" data-dmode="${m}" aria-pressed="${ru.mode === m}">${t}</button>`).join('')}</div></div>
+      <div class="row wrapr" style="gap:16px;margin-top:8px"><div class="tally"><span class="w">${ru.w}<small>勝</small></span><span class="l">${ru.l}<small>敗</small></span></div>${left}</div>
+      <div class="tiny muted" style="margin-top:6px">${ru.mode === 'weekday' ? '平日：1日で3勝か2敗になったら終わり' : '休日・予定なしの平日：2敗で終わり'}（${st.dayStart}時で日付が変わります）</div>
+    </div>
+    ${fx ? `<div class="card"><div class="tiny muted">次の試合の前に（直すこと1つ）</div><div class="fixline">${esc(fx.fix)}</div><div class="tiny muted">${dayLabel(dayKey(fx.ts))}${fx.map ? ' ' + esc(fx.map) + 'の' : 'の'}${RES[fx.result]}から</div></div>` : ''}`;
 }
 
 // ===== 声とせりふ =====
@@ -157,6 +216,9 @@ function afterMatch(m) {
   else if (m.result === 'draw' && m.mark && m.mark !== 'o') cat = 'theme_miss';
   else cat = m.result;
   if (s && list.length >= s.cap && cat !== 'cap_reached') notes.push(`決めていた ${s.cap}試合に届いています。今日はここまでにしませんか？`);
+  const ru = dayRule(dayKey(m.ts));
+  if (ru.end) notes.push(`今日のルール（${ru.mode === 'weekday' ? '3勝か2敗' : '2敗'}）に届きました。振り返り10分 → 別ゲーかデスマへ。`);
+  const pc = pace(); if (!pc.reached && m.ts > S.settings.rankAt) notes.push(`アセンダントまで あと${pc.remain}RR`);
   react(cat, notes);
 }
 // ===== セッション =====
@@ -310,6 +372,8 @@ function renderToday() {
   v.innerHTML = `
     <div class="card sachi-card" id="sachi" aria-live="polite" style="margin-top:6px"></div>
     <div id="bgmMini"></div>
+    <h2>アセンダントへの道</h2>
+    ${climbHTML()}
     <h2>今日のセッション</h2>
     ${sess}
     <h2>次の試合のテーマ<span class="sub">ひとつだけ</span></h2>
@@ -335,7 +399,7 @@ function matchList(list, empty) {
   return `<div class="mlist">${list.map(m => `<button class="m" data-edit="${m.id}">
     <span class="badge ${m.result}">${RES1[m.result]}</span>
     <span class="grow"><div class="t">${esc(m.agent || 'エージェント未選択')}${m.map ? '・' + esc(m.map) : ''}</div>
-    <div class="tiny muted t">${dayLabel(dayKey(m.ts))} ${hm(m.ts)}${m.k != null ? `・${m.k}/${m.d ?? '-'}/${m.a ?? '-'}` : ''}${m.theme ? `・${esc(m.theme)} ${m.mark ? MARK[m.mark] : '−'}` : ''}</div>${m.memo ? `<div class="small t memo">📝 ${esc(m.memo)}</div>` : ''}</span>
+    <div class="tiny muted t">${dayLabel(dayKey(m.ts))} ${hm(m.ts)}${m.k != null ? `・${m.k}/${m.d ?? '-'}/${m.a ?? '-'}` : ''}${m.theme ? `・${esc(m.theme)} ${m.mark ? MARK[m.mark] : '−'}` : ''}</div>${m.memo ? `<div class="small t memo">📝 ${esc(m.memo)}</div>` : ''}${(m.tags && m.tags.length) || m.mood ? `<div class="tiny muted t">${m.mood ? `調子${m.mood}` : ''}${m.mood && m.tags && m.tags.length ? '・' : ''}${esc((m.tags || []).join('・'))}</div>` : ''}${m.fix ? `<div class="small t memo">🔧 ${esc(m.fix)}</div>` : ''}</span>
     <span class="rr ${cls(m.rr)}">${sgn(m.rr || 0)}</span></button>`).join('')}</div>`;
 }
 
@@ -362,7 +426,7 @@ function lastOf(key) { const m = S.matches.slice().sort(byTs).reverse().find(x =
 function openSheet(editId) {
   const m = editId ? S.matches.find(x => x.id === editId) : null;
   showAllAgents = false;
-  F = m ? { ...m, editId } : { result: null, rr: null, rrTouched: false, agent: lastOf('agent'), map: lastOf('map'), theme: S.theme, mark: null, k: null, d: null, a: null, memo: '' };
+  F = m ? { ...m, tags: [...(m.tags || [])], editId } : { result: null, rr: null, rrTouched: false, agent: lastOf('agent'), map: lastOf('map'), theme: S.theme, mark: null, k: null, d: null, a: null, memo: '', mood: null, tags: [], fix: '' };
   renderSheet();
 }
 function saveLabel() { return F.result ? (F.editId ? '直す' : `記録する（${RES[F.result]} ${sgn(F.rr ?? 0)}）`) : '勝ち・負け・引き分けを選んでね'; }
@@ -394,6 +458,12 @@ function renderSheet() {
     <div class="grid3">${maps.map(p => `<button class="chip ${F.map === p ? 'on' : ''}" data-map="${esc(p)}">${esc(p)}</button>`).join('')}</div>
     <div class="lbl">ひとことメモ <span class="muted" style="font-weight:500">なくてもOK</span></div>
     <input id="memoIn" class="memo-in" type="text" maxlength="80" enterkeyhint="done" value="${esc(F.memo || '')}" placeholder="例：B ロングで撃ち負けた" aria-label="ひとことメモ">
+    <div class="lbl">調子 <span class="muted" style="font-weight:500">1 わるい 〜 5 いい・なくてもOK</span></div>
+    <div class="chips">${[1, 2, 3, 4, 5].map(n => `<button class="chip moodc ${F.mood === n ? 'on' : ''}" data-mood="${n}" aria-pressed="${F.mood === n}">${n}</button>`).join('')}</div>
+    <div class="lbl">デスの原因 <span class="muted" style="font-weight:500">いくつでも・なくてもOK</span></div>
+    <div class="chips">${S.deathTags.concat((F.tags || []).filter(t => !S.deathTags.includes(t))).map(t => `<button class="chip ${F.tags.includes(t) ? 'on' : ''}" data-dtag="${esc(t)}" aria-pressed="${F.tags.includes(t)}">${esc(t)}</button>`).join('')}</div>
+    ${F.result && F.result !== 'win' ? `<div class="lbl">直すこと1つ <span class="muted" style="font-weight:500">次の試合の前に「今日」に出ます</span></div>
+    <input id="fixIn" class="memo-in" type="text" maxlength="60" enterkeyhint="done" value="${esc(F.fix || '')}" placeholder="例：撃ったら1回下がる" aria-label="直すこと1つ">` : ''}
     <details ${F.k != null ? 'open' : ''}><summary>キル / デス / アシスト（なくてもOK）</summary>
       <div class="kda"><label>キル<input id="kIn" type="number" inputmode="numeric" min="0" value="${F.k ?? ''}"></label><label>デス<input id="dIn" type="number" inputmode="numeric" min="0" value="${F.d ?? ''}"></label><label>アシスト<input id="aIn" type="number" inputmode="numeric" min="0" value="${F.a ?? ''}"></label></div></details>
     ${F.editId ? `<button class="btn ghost block" style="margin-top:12px;color:var(--loss)" data-act="delMatch">この試合を消す</button>` : ''}
@@ -402,6 +472,7 @@ function renderSheet() {
   if (keep) host.querySelector('.sheet').scrollTop = top;
   const rr = $('#rrIn'); rr.addEventListener('input', () => { F.rr = rr.value === '' ? null : Math.round(+rr.value); F.rrTouched = true; $('[data-act=saveMatch]').textContent = saveLabel(); });
   const mi = $('#memoIn'); mi.addEventListener('input', () => { F.memo = mi.value; });
+  const fi = $('#fixIn'); if (fi) { fi.addEventListener('input', () => { F.fix = fi.value; }); fi.addEventListener('keydown', e => { if (e.key === 'Enter') fi.blur(); }); }
   mi.addEventListener('keydown', e => { if (e.key === 'Enter') mi.blur(); });
   for (const id of ['k', 'd', 'a']) $(`#${id}In`).addEventListener('input', e => { F[id] = e.target.value === '' ? null : Math.max(0, Math.round(+e.target.value)); });
 }
@@ -410,13 +481,14 @@ function saveSheet() {
   const rr = F.rr ?? 0;
   if (F.editId) {
     const m = S.matches.find(x => x.id === F.editId);
-    Object.assign(m, { result: F.result, rr, agent: F.agent, map: F.map, theme: F.theme, mark: F.theme ? F.mark : null, k: F.k, d: F.d, a: F.a, memo: (F.memo || '').trim() || null });
+    Object.assign(m, { result: F.result, rr, agent: F.agent, map: F.map, theme: F.theme, mark: F.theme ? F.mark : null, k: F.k, d: F.d, a: F.a, memo: (F.memo || '').trim() || null, mood: F.mood || null, tags: F.tags || [], fix: F.result === 'win' ? null : ((F.fix || '').trim() || null) });
     save(); F = null; renderSheet(); renderAll(); toast('直しました');
     return;
   }
   const s = active();
   const m = { id: uid(), ts: Date.now(), result: F.result, rr, agent: F.agent, map: F.map, theme: F.theme || null, mark: F.theme ? F.mark : null,
-    k: F.k, d: F.d, a: F.a, memo: (F.memo || '').trim() || null, session: s ? s.id : null };
+    k: F.k, d: F.d, a: F.a, memo: (F.memo || '').trim() || null, session: s ? s.id : null,
+    mood: F.mood || null, tags: F.tags || [], fix: F.result === 'win' ? null : ((F.fix || '').trim() || null) };
   S.undo = { id: m.id, react: S.lastReact, rot: { ...S.rot }, lastRR: { ...S.lastRR } };
   F = null; renderSheet();
   addMatch(m);
@@ -473,6 +545,10 @@ function renderStats() {
     <div class="card">${trows.length ? trows.map(([t, x]) => `<div class="trow"><div class="row"><span class="grow">${esc(t)}</span><b class="num">${pct(x.o, x.n)}%</b></div>
       <div class="stack" aria-hidden="true">${['o', 'm', 'x'].map(k => x[k] ? `<i class="${k}" style="flex:${x[k]}"></i>` : '').join('')}</div>
       <div class="tiny muted">○${x.o}　△${x.m}　×${x.x}（${x.n}試合）</div></div>`).join('') : '<p class="muted small" style="margin:0">テーマを選んで記録すると、ここに達成率が出ます</p>'}</div>
+    <h2>負けパターン TOP3<span class="sub">この期間の負けについたデスの原因</span></h2>
+    <div class="card">${lossTop(list)}</div>
+    <h2>調子と勝率</h2>
+    <div class="card">${moodHTML(list)}</div>
     <h2>マップ別</h2><div class="card">${grp(group('map'))}</div>
     <h2>エージェント別</h2><div class="card">${grp(group('agent'))}</div>
     <h2>試合の一覧<span class="sub">タップで直せます</span></h2>
@@ -484,6 +560,20 @@ function renderStats() {
     let c = 0; pts = Object.keys(by).sort().map(k => { c += by[k]; return { x: dayLabel(k), y: c, tip: `${dayLabel(k)}：その日 ${sgn(by[k])}（計 ${sgn(c)}）` }; });
   }
   drawLine($('#dayChart'), pts);
+}
+
+function lossTop(list) {
+  const ls = list.filter(m => m.result === 'loss'), c = {};
+  for (const m of ls) for (const t of m.tags || []) c[t] = (c[t] || 0) + 1;
+  const top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  if (!top.length) return '<p class="muted small" style="margin:0">負けた試合に「デスの原因」を付けると、ここに多い順で出ます</p>';
+  return top.map(([t, n], i) => `<div class="trow"><div class="row"><b class="num" style="width:20px">${i + 1}</b><span class="grow">${esc(t)}</span><span class="small muted num">${n}回（負け${ls.length}試合中）</span></div><div class="bar" style="margin-top:4px"><i style="width:${pct(n, ls.length)}%;background:var(--loss)"></i></div></div>`).join('');
+}
+function moodHTML(list) {
+  const ms = list.filter(m => m.mood);
+  if (!ms.length) return '<p class="muted small" style="margin:0">記録のときに調子（1〜5）を付けると、調子ごとの勝率が出ます</p>';
+  return [5, 4, 3, 2, 1].map(n => { const x = ms.filter(m => m.mood === n); if (!x.length) return ''; const w = x.filter(m => m.result === 'win').length;
+    return `<div class="trow"><div class="row"><span class="grow">調子 ${n}</span><span class="small muted num">${x.length}試合・勝率 ${pct(w, x.length)}%</span><span class="small num ${cls(sum(x, m => m.rr))}" style="width:52px;text-align:right">${sgn(sum(x, m => m.rr))}</span></div><div class="bar" style="margin-top:4px"><i style="width:${pct(w, x.length)}%"></i></div></div>`; }).join('');
 }
 
 // ===== 週のふり返り（戦績の画面から。ふつうは今日までの7日、◀ ▶ で1週間ずつ） =====
@@ -879,7 +969,17 @@ if ('mediaSession' in navigator) {
 // ===== 画面：設定 =====
 function renderSettings() {
   const st = S.settings;
+  const r = rankOf(rankPoints());
   $('#v-settings').innerHTML = `
+    <h2>アセンダントへの道</h2>
+    <div class="card">
+      <div class="field"><span>いまのランク<div class="tiny muted">ずれたら直してください（記録はそのまま）</div></span><span class="row"><select id="rkName">${RANKS.map(x => `<option ${x === r.name ? 'selected' : ''}>${x}</option>`).join('')}</select><input id="rkRR" type="number" inputmode="numeric" min="0" max="100" value="${r.rr}" style="width:64px;text-align:center" aria-label="RR"><span class="muted small">RR</span><button class="btn sm" data-act="rankFix">直す</button></span></div>
+      <div class="field"><label for="goalDate">目標日</label><input id="goalDate" type="date" value="${esc(st.goalDate)}"></div>
+      <div class="field"><label for="proIn">目標の選手</label><input id="proIn" value="${esc(st.pro)}" maxlength="24" style="width:150px" autocomplete="off"></div>
+      <div class="field" style="display:block"><span>デスの原因タグ <span class="tiny muted">（タップで名前を変える・✕で外す。外しても過去の記録は残ります）</span></span>
+        <div class="chips" style="margin-top:8px">${S.deathTags.map((t, i) => `<span class="chip" style="display:inline-flex;gap:6px;align-items:center"><button class="linkbtn" data-dtagren="${i}">${esc(t)}</button><button class="linkbtn muted" data-dtagdel="${i}" aria-label="${esc(t)}を外す">✕</button></span>`).join('')}<button class="chip add" data-act="addDTag">＋足す</button></div></div>
+      <p class="tiny muted" style="margin:8px 0 0">スクショの場面と幸の分析は「📷 場面ノート」のページにあります。</p>
+    </div>
     <h2>Riot ID<span class="sub">tracker.gg を開くときだけ使う</span></h2>
     <div class="card">
       <div class="row"><input id="riotName" class="grow" placeholder="名前" value="${esc(st.riotName)}" autocomplete="off" aria-label="Riot ID の名前"><span class="muted">#</span><input id="riotTag" placeholder="タグ" value="${esc(st.riotTag)}" style="width:90px" autocomplete="off" aria-label="タグ"></div>
@@ -909,6 +1009,8 @@ function renderSettings() {
   $('#vol').addEventListener('input', e => { S.settings.volume = +e.target.value; sfx.volume = radioEl.volume = S.settings.volume; save(); });
   $('#dayStart').addEventListener('change', e => { S.settings.dayStart = +e.target.value; save(); });
   $('#impFile').addEventListener('change', importFile);
+  $('#goalDate').addEventListener('change', e => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) { S.settings.goalDate = e.target.value; save(); } });
+  $('#proIn').addEventListener('change', e => { S.settings.pro = e.target.value.trim().slice(0, 24); save(); });
 }
 function applyLook() {
   const l = S.settings.look;
@@ -945,7 +1047,7 @@ function go(t) {
   window.scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-tab-go],[data-act],[data-th],[data-edit],[data-res],[data-rr],[data-agent],[data-map],[data-mark],[data-period],[data-ep],[data-look],[data-bt],[data-bmode]');
+  const t = e.target.closest('[data-tab],[data-tab-go],[data-act],[data-th],[data-edit],[data-res],[data-rr],[data-agent],[data-map],[data-mark],[data-period],[data-ep],[data-look],[data-bt],[data-bmode],[data-dmode],[data-dtag],[data-mood],[data-dtagren],[data-dtagdel]');
   if (!t) return;
   const d = t.dataset;
   if (d.tab) return go(d.tab);
@@ -957,6 +1059,11 @@ document.addEventListener('click', e => {
   if (d.agent) { F.agent = d.agent; return renderSheet(); }
   if (d.map) { F.map = F.map === d.map ? '' : d.map; return renderSheet(); }
   if (d.mark) { F.mark = F.mark === d.mark ? null : d.mark; return renderSheet(); }
+  if (d.mood) { F.mood = F.mood === +d.mood ? null : +d.mood; return renderSheet(); }
+  if (d.dtag) { F.tags = F.tags.includes(d.dtag) ? F.tags.filter(x => x !== d.dtag) : F.tags.concat(d.dtag); return renderSheet(); }
+  if (d.dmode) { S.dayMode[dayKey(Date.now())] = d.dmode; save(); return renderToday(); }
+  if (d.dtagren) { const i = +d.dtagren, v = (prompt('タグの名前', S.deathTags[i]) || '').trim().slice(0, 20); if (v && !S.deathTags.includes(v)) { const old = S.deathTags[i]; S.deathTags[i] = v; for (const m of S.matches) if (m.tags) m.tags = m.tags.map(x => x === old ? v : x); save(); renderSettings(); } return; }
+  if (d.dtagdel) { S.deathTags.splice(+d.dtagdel, 1); save(); return renderSettings(); }
   if (d.period) { period = d.period; return renderStats(); }
   if (d.ep) { const i = +d.ep; if (i === radioIdx && !radioEl.paused) radioEl.pause(); else if (i === radioIdx && radioEl.src) radioEl.play().catch(() => {}); else playRadio(i); return; }
   if (d.bt) { if (d.bt === S.settings.bgmTrack && !bgmEl.paused) pauseBgm(); else playBgm(d.bt); return; }
@@ -998,13 +1105,15 @@ document.addEventListener('click', e => {
   if (a === 'ytclose') return ytClose();
   if (a === 'testVoice') { const c = (LINES.reactions.win || [])[0]; if (c) { radioEl.pause(); playClip(c); } return; }
   if (a === 'export') return exportData();
+  if (a === 'addDTag') { const v = (prompt('デスの原因（短く。例：射線を切らずに回復）') || '').trim().slice(0, 20); if (v && !S.deathTags.includes(v)) { S.deathTags.push(v); save(); renderSettings(); } return; }
+  if (a === 'rankFix') { const name = $('#rkName').value, rr = Math.min(100, Math.max(0, Math.round(+$('#rkRR').value || 0))); Object.assign(S.settings, { rankBase: name, rankRR: rr, rankAt: Date.now() }); save(); renderAll(); return toast(`いまのランクを ${name} ${rr}RR にしました`); }
   if (a === 'import') return $('#impFile').click();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && F) { F = null; renderSheet(); } });
 let rsT; addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(renderAll, 200); });
 
 // テスト・のちの拡張用
-window.__soloq = { get S() { return S; }, load, save, addMatch, afterMatch, undoLast, typicalRR, rrChips, startSession, endSession, buildReview, openSheet, weekStats, weekPattern, weekClips, buildWeekReview, openWeek, get weekOff() { return weekOff; }, get sfxQueue() { return sfxQueue; }, saveSheet, get F() { return F; }, go, dayKey, themeStat,
+window.__soloq = { get S() { return S; }, load, save, addMatch, afterMatch, undoLast, typicalRR, rrChips, startSession, endSession, buildReview, openSheet, weekStats, weekPattern, weekClips, buildWeekReview, openWeek, get weekOff() { return weekOff; }, get sfxQueue() { return sfxQueue; }, saveSheet, get F() { return F; }, go, dayKey, themeStat, rankPoints, rankOf, pace, dayRule, latestFix,
   bgm: { el: bgmEl, get list() { return BGM; }, play: playBgm, pause: pauseBgm, next: nextBgm, setMode: setBgmMode, setVol: setBgmVol, ducks, VOL_OK, get owner() { return mediaOwner; } },
   playClip, findClip, get LINES() { return LINES; } };
 
